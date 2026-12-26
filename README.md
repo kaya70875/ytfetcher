@@ -5,13 +5,32 @@
 [![PyPI version](https://img.shields.io/pypi/v/ytfetcher)](https://pypi.org/project/ytfetcher/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-> ⚡ Build structured YouTube datasets for NLP, ML, sentiment analysis & RAG in minutes.
+Fetch **YouTube transcripts, video metadata, and comments** in bulk from the command line or Python. Export channels, playlists, search results, or individual videos to JSON, CSV, or TXT.
 
-A python tool for fetching thousands of videos fast from a Youtube channel along with structured transcripts and additional metadata. Export data easily as CSV, TXT, or JSON.
+![YTFetcher demo showing the command ytfetcher channel NASA -m 20 -f json, transcript progress, and a sample from data.json](docs/assets/ytfetcher-demo.gif)
 
----
+## Installation
 
-## 📚 Table of Contents
+Use Python 3.11–3.13.
+
+```bash
+pip install ytfetcher
+```
+
+## Quick CLI Usage
+
+Fetch metadata and available transcripts for up to 20 videos from NASA’s YouTube channel.
+
+```bash
+ytfetcher channel NASA -m 20 -f json
+```
+
+YTFetcher writes `data.json` to the current directory. Replace `NASA` with another channel handle, change `-m` to set the video limit, or use `-f csv` or `-f txt` to switch formats.
+
+[Python API](#basic-usage-python-api) · [More CLI examples](#cli-advanced) · [Export options](#exporting) · [Comments](#fetching-comments)
+
+<details>
+<summary>Table of contents</summary>
 
 - [Installation](#installation)
 - [Quick CLI Usage](#quick-cli-usage)
@@ -19,14 +38,16 @@ A python tool for fetching thousands of videos fast from a Youtube channel along
 - [Features](#features)
 - [Fetching Specific Channel Tabs (Videos / Shorts / Streams)](#fetching-specific-channel-tabs-videos--shorts--streams)
 - [Using Different Fetchers](#using-different-fetchers)
+- [YTFetcher Options](#ytfetcher-options)
 - [Retrieve Different Languages](#retrieve-different-languages)
+- [Controlling Transcript Concurrency](#controlling-transcript-concurrency)
 - [Filtering](#filtering)
 - [Converting Fetch Results to Rows](#converting-fetch-results-to-rows)
 - [SQLite Cache](#sqlite-cache)
 - [Failed Transcripts & Retry Behavior](#failed-transcripts--retry-behavior)
 - [Fetching Only Manually Created Transcripts](#fetching-only-manually-created-transcripts)
 - [Exporting](#exporting)
-- [Comments](#Fetching-Comments)
+- [Fetching Comments](#fetching-comments)
 - [Other Methods](#other-methods)
 - [Proxy Configuration](#proxy-configuration)
 - [Advanced HTTP Configuration (Optional)](#advanced-http-configuration-optional)
@@ -34,109 +55,79 @@ A python tool for fetching thousands of videos fast from a Youtube channel along
 - [Docker Quick Start](#docker-quick-start)
 - [Contributing](#contributing)
 - [Running Tests](#running-tests)
+- [Running Type Check](#running-type-check)
 - [Related Projects](#related-projects)
 - [License](#license)
 - [Contributors](#contributors)
 
----
+</details>
 
-## Installation
-
-Install from PyPI:
-
-```bash
-pip install ytfetcher
-```
-
----
-
-## Quick CLI Usage
-
-Fetch 50 video transcripts + metadata from a channel and save as JSON:
-
-```bash
-ytfetcher channel TheOffice -m 50 -f json
-```
 ---
 
 ## Basic Usage (Python API)
 
-Here’s how you can get transcripts and metadata information like channel name, description, published date, etc. from a single channel with `from_channel` method:
+Use `from_channel()` to fetch the same data in Python. This example limits the request to two videos and prints the first transcript segment when available.
 
 ```python
 from ytfetcher import YTFetcher
 
-fetcher = YTFetcher.from_channel(
-    channel_handle="TheOffice",
-    max_results=2
-)
-
+fetcher = YTFetcher.from_channel(channel_handle="NASA", max_results=2)
 channel_data = fetcher.fetch_youtube_data()
+
 for video in channel_data:
-  print(video.metadata.title)
-  print(video.metadata.description)
-  print(video.transcripts)
-
+    print(video.metadata.title if video.metadata else video.video_id)
+    if video.transcripts:
+        print(video.transcripts[0].text)
 ```
----
 
-This will return a list of `ChannelData` with metadata in `DLSnippet` objects:
+`fetch_youtube_data()` returns a list of `ChannelData` objects. Each contains video metadata, transcript segments with timestamps, and a list of comments that is empty by default.
+
+<details>
+<summary>Example result</summary>
 
 ```python
 [
-ChannelData(
-    video_id='video1',
-    transcripts=[
-        Transcript(
-            text="Hey there",
-            start=0.0,
-            duration=1.54
+    ChannelData(
+        video_id="video1",
+        transcripts=[
+            Transcript(text="We have liftoff!", start=0.0, duration=2.4),
+        ],
+        metadata=DLSnippet(
+            video_id="video1",
+            title="A Journey to the Moon",
+            url="https://youtu.be/video1",
+            duration=120,
+            view_count=1000,
         ),
-        Transcript(
-            text="Happy coding!",
-            start=1.56,
-            duration=4.46
-        )
-    ]
-    metadata=DLSnippet(
-        video_id='video1',
-        title='VideoTitle',
-        description='VideoDescription',
-        url='https://youtu.be/video1',
-        duration=120,
-        view_count=1000,
-        thumbnails=[{'url': 'thumbnail_url'}]
-    )
-),
-# Other ChannelData objects...
+        comments=[],
+    ),
 ]
 ```
 
-You can also **preview** this data using `PreviewRenderer` class from `ytfetcher.services`.
+</details>
+
+To include comments and preview the results in your terminal, use `fetch_with_comments()` and `PreviewRenderer`.
 
 ```python
 from ytfetcher.services import PreviewRenderer
 
 channel_data = fetcher.fetch_with_comments(max_comments=10)
-#print(channel_data)
 preview = PreviewRenderer()
 preview.render(data=channel_data, limit=4)
 ```
 
-This will preview the first 4 results of the data in a beautifully formatted terminal view, including metadata, transcript snippets, and comments.
+The preview shows up to four videos, with up to four transcript segments and four comments per video.
 
 ---
 
 ## Features
 
-- Fetch full **transcripts** from a YouTube channel.
-- Get video **metadata: title, description, thumbnails, published date**.
-- Support for fetching with **channel handle, playlist id, custom video id's or with a search query.**
-- Fetch **comments** in bulk.
-- Concurrent fetching for **high performance**.
-- Built in **cache** support.
-- **Export** fetched data as txt, csv or json.
-- **CLI** support.
+- Fetch videos from a channel, playlist, search query, or list of video IDs.
+- Filter by title, duration, or view count before fetching transcripts.
+- Choose transcript languages in order of preference and keep or omit timestamps.
+- Include video metadata and comments, or fetch just the fields you need.
+- Run transcript requests concurrently and reuse results with the SQLite cache.
+- Export to JSON, CSV, or TXT from the CLI or Python.
 
 ---
 
@@ -235,19 +226,17 @@ See below for examples of usages.
 
 ## Retrieve Different Languages
 
-You can use the `languages` param to retrieve your desired language. (Default en)
+By default, YTFetcher uses the first available transcript. Set `languages` to request specific languages in order of preference.
 
 ```python
+from ytfetcher import YTFetcher
 from ytfetcher.config import FetchOptions
 
-options = FetchOptions(
-    languages=['tr', 'en']
-)
-
-fetcher = YTFetcher.from_video_ids(video_ids=video_ids, options=options)
+options = FetchOptions(languages=["tr", "en"])
+fetcher = YTFetcher.from_channel(channel_handle="TheOffice", max_results=50, options=options)
 ```
 
-Also here's a quick CLI command for `languages` param.
+Use `--languages` to set the same preference in the CLI.
 
 ```bash
 ytfetcher channel TheOffice -m 50 -f csv --languages tr en
@@ -367,7 +356,7 @@ When comments are available, pass `include_comments=True` to include comment tex
 ### Python API cache options
 
 ```python
-sfrom ytfetcher import YTFetcher
+from ytfetcher import YTFetcher
 from ytfetcher.config import FetchOptions
 
 options = FetchOptions(
@@ -461,22 +450,20 @@ Use this when you want to audit gaps in your dataset and decide whether to re-ru
 
 ## Fetching Only Manually Created Transcripts
 
-`ytfetcher` allows you to fetch **only manually created transcripts** from a channel which allows you to get more precise transcripts.
+To exclude automatically generated captions, enable `manually_created` and specify at least one language.
 
 ```python
 from ytfetcher import YTFetcher
 from ytfetcher.config import FetchOptions
 
-options = FetchOptions(
-    manually_created=True
-)
+options = FetchOptions(manually_created=True, languages=["en"])
 fetcher = YTFetcher.from_channel(channel_handle="TEDx", options=options)
 ```
 
-You can also easily enable this feature with `--manually-created` argument in CLI.
+In the CLI, pair `--manually-created` with `--languages`.
 
 ```bash
-ytfetcher channel TEDx -f csv --manually-created
+ytfetcher channel TEDx -f csv --manually-created --languages en
 ```
 
 ## Exporting
@@ -667,28 +654,20 @@ fetcher = YTFetcher.from_channel(
 
 ### CLI Overview
 
-YTFetcher comes with a simple CLI so you can fetch data directly from your terminal.
+Run `ytfetcher --help` to list commands. Add `--help` after a command to see its options.
 
 ```bash
-ytfetcher -h
+ytfetcher --help
+ytfetcher channel --help
 ```
 
-```bash
-usage: ytfetcher [-h] {channel,playlist,video,search} ...
-
-Fetch YouTube transcripts for a channel
-
-positional arguments:
-  {channel,playlist,video,search}
-    channel        Fetch data from channel handle with max_results.
-    playlist    Fetch data from a specific playlist id.
-    video      Fetch data from your custom video ids.
-    search     Fetch data from youtube with search query. 
-
-options:
-  -h, --help            show this help message and exit
-```
----
+| Command | Purpose |
+| --- | --- |
+| `channel` | Fetch videos, Shorts, or streams from a channel. |
+| `video` | Fetch one or more videos by ID. |
+| `playlist` | Fetch videos from a playlist. |
+| `search` | Fetch videos matching a search query. |
+| `cache` | [Manage the local transcript cache](#cli-cache-options). |
 
 ### Basic Usage
 
