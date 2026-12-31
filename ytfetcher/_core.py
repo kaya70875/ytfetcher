@@ -13,6 +13,7 @@ from ytfetcher.config.fetch_config import FetchOptions
 from ytfetcher.cache import SQLiteCache
 from ytfetcher.utils.constants import RETRYABLE_ERRORS
 from typing import Literal
+import re
 import time
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class YTFetcher:
         self.options = options or FetchOptions()
 
         self._snippets: list[DLSnippet] | None = None
+        self._input_video_ids: list[str] | None = None
         self._cache: SQLiteCache | None = (
             SQLiteCache(cache_dir=self.options.cache_path, ttl=self.options.cache_ttl)
             if self.options.cache_enabled
@@ -87,10 +89,14 @@ class YTFetcher:
             video_ids (list[str]):A list of unique YouTube video identifiers (e.g., ['dQw4w9WgXcQ'])
             options (FetchOptions): Advanced settings for the fetcher.
         """
-        return cls(
+        fetcher = cls(
             youtube_dl_fetcher=VideoListFetcher(video_ids=video_ids),
             options=options
             )
+        # Keep yt-dlp's resolution path for URLs and non-canonical inputs.
+        if all(re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) for vid in video_ids):
+            fetcher._input_video_ids = video_ids.copy()
+        return fetcher
     
     @classmethod
     def from_playlist_id(
@@ -206,6 +212,8 @@ class YTFetcher:
             list[VideoTranscript]: A list of transcript objects.
         """
         
+        if self._snippets is None and not self.options.filters and self._input_video_ids is not None:
+            return self._get_transcripts(self._input_video_ids)
         return self._get_transcripts()
     
     def fetch_snippets(self) -> list[DLSnippet]:
@@ -248,8 +256,9 @@ class YTFetcher:
         return filtered_snippets
 
 
-    def _get_transcripts(self) -> list[VideoTranscript]:
-        video_ids = self._get_video_ids()
+    def _get_transcripts(self, video_ids: list[str] | None = None) -> list[VideoTranscript]:
+        if video_ids is None:
+            video_ids = self._get_video_ids()
         if self._cache:
             return self._get_or_fetch_transcripts(video_ids=video_ids)
 
@@ -319,6 +328,19 @@ class YTFetcher:
         return [transcript_map[vid] for vid in video_ids if vid in transcript_map]
 
     def _fetch_with_recovery_pass(self, video_ids: list[str]) -> tuple[list[VideoTranscript], list[FailedTranscript]]:
+        # Fetch each cache miss once, even if an ID occurs repeatedly in the batch.
+        unique_ids = list(dict.fromkeys(video_ids))
+        successes, failures = self._fetch_unique_transcripts(unique_ids)
+        if len(unique_ids) == len(video_ids):
+            return successes, failures
+        by_id = {item.video_id: item for item in successes}
+        errors = {error.video_id: error for error in failures}
+        return (
+            [by_id[vid] for vid in video_ids if vid in by_id],
+            [errors[vid] for vid in video_ids if vid in errors],
+        )
+
+    def _fetch_unique_transcripts(self, video_ids: list[str]) -> tuple[list[VideoTranscript], list[FailedTranscript]]:
         result = self._create_transcript_fetcher(video_ids=video_ids).fetch()
         successes = result.success
         failures = result.failed

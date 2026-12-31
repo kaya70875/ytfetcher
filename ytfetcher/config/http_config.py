@@ -12,9 +12,13 @@ class HTTPConfig:
     Attributes:  
         headers (dict): 
             Dictionary of HTTP headers to be used in requests.
+        compact_watch_page (bool):
+            Opt in to reading only the initial configuration of supported watch
+            pages during transcript retrieval.
     """
-    def __init__(self, headers: dict | None = None):
+    def __init__(self, headers: dict | None = None, *, compact_watch_page: bool = False):
         self.headers = headers or get_realistic_headers()
+        self.compact_watch_page = compact_watch_page
 
         if headers is not None and not isinstance(headers, dict):
             raise InvalidHeaders("Invalid headers.")
