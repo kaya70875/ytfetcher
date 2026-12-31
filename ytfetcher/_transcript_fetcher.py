@@ -34,9 +34,44 @@ import threading
 logger = logging.getLogger(__name__)
 
 class TimeoutSession(requests.Session):
-    def request(self, *args, **kwargs):
+    def __init__(self, compact_watch_page: bool = False):
+        super().__init__()
+        self.compact_watch_page = compact_watch_page
+
+    def request(self, method, url, **kwargs):
         kwargs.setdefault('timeout', 10)
-        return super().request(*args, **kwargs)
+        if (self.compact_watch_page and method.upper() == "GET" and
+                url.startswith("https://www.youtube.com/watch?") and "stream" not in kwargs):
+            with super().request(method, url, stream=True, **kwargs) as response:
+                if (response.status_code != 200 or response.history or
+                        "text/html" not in response.headers.get("Content-Type", "")):
+                    _ = response.content
+                    return response
+                content = self._read_watch_page(response)
+            # Close the unread socket before marking the buffered response consumed.
+            response._content = content
+            response._content_consumed = True
+            return response
+        return super().request(method, url, **kwargs)
+
+    @staticmethod
+    def _read_watch_page(response: requests.Response) -> bytes:
+        # youtube-transcript-api 1.2.x reads the page configuration, then
+        # requests the player and captions separately. Never trim those responses.
+        parts = response.iter_content(chunk_size=16384)
+        data = bytearray()
+        for part in parts:
+            data.extend(part)
+            # The script can contain a large page payload after this field.
+            # Require the complete field, even when it straddles two chunks.
+            if (b"ytcfg.set(" in data and
+                    re.search(rb'"INNERTUBE_API_KEY":\s*"[^"]+"', data)):
+                break
+            if len(data) >= 131072:
+                # Unknown layout: finish the same request without re-downloading.
+                data.extend(b"".join(parts))
+                break
+        return bytes(data)
 
 class TranscriptFetcher:
     """
@@ -111,7 +146,7 @@ class TranscriptFetcher:
         self._warning_lock = threading.Lock()
         self._ip_blocked = threading.Event()
 
-        self._session = TimeoutSession()
+        self._session = TimeoutSession(compact_watch_page=self.http_config.compact_watch_page)
         self._session.headers.update(self.http_config.headers)
 
         adapter = HTTPAdapter(

@@ -593,6 +593,12 @@ print(data)
 
 `fetch_transcripts()` returns `list[VideoTranscript]`. Each item contains the `video_id` and that video's transcript segments.
 
+When you pass bare 11-character IDs to `from_video_ids()`, `fetch_transcripts()` skips
+the metadata lookup unless you set filters. An unavailable video can therefore
+appear in `get_failed_transcripts()` even if metadata extraction would have
+skipped it. Duplicate IDs share one transcript lookup per batch. You can still
+call `fetch_snippets()` or `fetch_youtube_data()` to get metadata.
+
 ### Fetch Snippets
 
 ```python
@@ -647,6 +653,25 @@ fetcher = YTFetcher.from_channel(
     options=options
 )
 ```
+
+---
+
+### Reducing transcript traffic (experimental)
+
+```python
+from ytfetcher import YTFetcher
+from ytfetcher.config import FetchOptions, HTTPConfig
+
+options = FetchOptions(http_config=HTTPConfig(compact_watch_page=True))
+results = YTFetcher.from_video_ids(["tKTZoB2Vjuk"], options=options).fetch_transcripts()
+```
+
+This option defaults to `False`. It stops reading supported watch pages after
+the configuration field used by `youtube-transcript-api` 1.2.2. Player and
+caption responses are still read in full. Unrecognized pages are read in full
+on the same request. Early closing can require a new connection, and a proxy
+may bill for bytes already buffered. Check provider usage before estimating
+savings. Disable this option if the page format or client library changes.
 
 ---
 
